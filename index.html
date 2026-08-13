@@ -88,7 +88,7 @@
   #speakBtn {
     min-width: 11em;
   }
-  textarea, select {
+  select {
     width: 100%;
     font-size: 1.1rem;
     font-family: inherit;
@@ -98,9 +98,48 @@
     background: var(--bg);
     color: var(--text);
   }
-  textarea { min-height: 90px; resize: vertical; }
+  .textarea-wrap {
+    display: flex;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg);
+    overflow: hidden;
+  }
+  .line-numbers {
+    flex-shrink: 0;
+    padding: 10px 6px 10px 10px;
+    text-align: right;
+    color: var(--muted);
+    font-size: 1.1rem;
+    line-height: 1.5;
+    user-select: none;
+    overflow: hidden;
+    white-space: pre;
+    background: var(--panel);
+    border-right: 1px solid var(--border);
+    font-variant-numeric: tabular-nums;
+  }
+  textarea {
+    flex: 1;
+    min-width: 0;
+    border: none;
+    outline: none;
+    background: transparent;
+    color: var(--text);
+    font-size: 1.1rem;
+    font-family: inherit;
+    padding: 10px;
+    line-height: 1.5;
+    white-space: pre;
+    overflow-x: auto;
+    overflow-y: auto;
+    resize: vertical;
+    min-height: 90px;
+  }
   #pinyinOutput {
     min-height: 60px;
+    max-height: 320px;
+    overflow-y: auto;
   }
   #pinyinOutput:empty::before {
     content: "ここにピンインが表示されます";
@@ -115,6 +154,14 @@
   }
   .pinyin-line:not(:last-child) {
     border-bottom: 1px solid var(--border);
+  }
+  .pinyin-line-num {
+    flex-shrink: 0;
+    min-width: 1.8em;
+    text-align: right;
+    color: var(--muted);
+    font-size: 0.85rem;
+    font-variant-numeric: tabular-nums;
   }
   .line-speak-btn {
     flex-shrink: 0;
@@ -263,7 +310,10 @@
       <span class="hint" id="pasteHint"></span>
     </div>
     <div style="margin-top:12px;">
-      <textarea id="textInput" placeholder="繁体字をここに貼り付け、または入力してください"></textarea>
+      <div class="textarea-wrap">
+        <div class="line-numbers" id="lineNumbers">1</div>
+        <textarea id="textInput" placeholder="繁体字をここに貼り付け、または入力してください"></textarea>
+      </div>
     </div>
   </div>
 
@@ -329,6 +379,7 @@
   const MAX_HISTORY = 50;
 
   const textInput = document.getElementById("textInput");
+  const lineNumbers = document.getElementById("lineNumbers");
   const pinyinOutput = document.getElementById("pinyinOutput");
   const pasteBtn = document.getElementById("pasteBtn");
   const pasteHint = document.getElementById("pasteHint");
@@ -379,11 +430,12 @@
   }
 
   // ---------- Pinyin ----------
+  // 元のテキストの行番号（空行を含む）を保ったまま、空行だけを除外する
   function splitLines(rawText) {
     return rawText
       .split(/\r?\n/)
-      .map(function (s) { return s.trim(); })
-      .filter(function (s) { return s.length > 0; });
+      .map(function (s, idx) { return { num: idx + 1, text: s.trim() }; })
+      .filter(function (item) { return item.text.length > 0; });
   }
 
   function updatePinyin() {
@@ -397,14 +449,14 @@
       return;
     }
 
-    currentLines = lines.map(function (line) {
+    currentLines = lines.map(function (item) {
       let pinyin = "";
       try {
-        pinyin = window.pinyinPro.pinyin(line, { toneType: "symbol" });
+        pinyin = window.pinyinPro.pinyin(item.text, { toneType: "symbol" });
       } catch (e) {
         console.error("ピンイン変換に失敗しました", e);
       }
-      return { text: line, pinyin: pinyin };
+      return { num: item.num, text: item.text, pinyin: pinyin };
     });
 
     renderPinyinLines();
@@ -412,11 +464,35 @@
     updateSpeakAvailability();
   }
 
+  // ---------- 行番号ガター（貼り付け欄） ----------
+  function updateLineNumbers() {
+    const totalLines = textInput.value.split("\n").length;
+    let html = "";
+    for (let i = 1; i <= totalLines; i++) html += i + "\n";
+    lineNumbers.textContent = html.replace(/\n$/, "");
+    syncLineNumberScroll();
+  }
+
+  function syncLineNumberScroll() {
+    lineNumbers.scrollTop = textInput.scrollTop;
+  }
+
+  const lineNumbersResizeObserver = new ResizeObserver(function () {
+    lineNumbers.style.height = textInput.offsetHeight + "px";
+  });
+  lineNumbersResizeObserver.observe(textInput);
+
+  textInput.addEventListener("scroll", syncLineNumberScroll);
+
   function renderPinyinLines() {
     pinyinOutput.innerHTML = "";
     currentLines.forEach(function (line) {
       const row = document.createElement("div");
       row.className = "pinyin-line";
+
+      const numSpan = document.createElement("span");
+      numSpan.className = "pinyin-line-num";
+      numSpan.textContent = line.num;
 
       const lineBtn = document.createElement("button");
       lineBtn.className = "line-speak-btn";
@@ -431,6 +507,7 @@
       textSpan.className = "pinyin-line-text";
       textSpan.textContent = line.pinyin;
 
+      row.appendChild(numSpan);
       row.appendChild(lineBtn);
       row.appendChild(textSpan);
       pinyinOutput.appendChild(row);
@@ -443,6 +520,7 @@
   }
 
   function onTextInput() {
+    updateLineNumbers();
     clearTimeout(debounceTimer);
     debounceTimer = setTimeout(updatePinyin, 150);
   }
@@ -464,6 +542,7 @@
       const text = await navigator.clipboard.readText();
       if (text) {
         textInput.value = text;
+        updateLineNumbers();
         updatePinyin();
       }
     } catch (e) {
@@ -708,6 +787,7 @@
       textSpan.title = item.text + (item.pinyin ? "\n" + item.pinyin : "");
       textSpan.addEventListener("click", function () {
         textInput.value = item.text;
+        updateLineNumbers();
         updatePinyin();
         textInput.focus();
       });
@@ -741,6 +821,7 @@
   }
   renderHistory();
   updateSpeakAvailability();
+  updateLineNumbers();
 })();
 </script>
 </body>
