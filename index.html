@@ -544,6 +544,7 @@
         textInput.value = text;
         updateLineNumbers();
         updatePinyin();
+        pinyinOutput.scrollTop = 0;
       }
     } catch (e) {
       console.warn("クリップボード読み取りに失敗しました", e);
